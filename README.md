@@ -165,15 +165,20 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-tasks.named('test') {
+// Every test task, so autodoc.* settings from gradle.properties or -P reach autodoc as system
+// properties in whichever task runs the scenario tests
+tasks.withType(Test).configureEach {
     useJUnitPlatform()
-    // autodoc.* settings from gradle.properties or -P reach autodoc as system properties
     ['autodoc.docs.formats', 'autodoc.docs.verify', 'autodoc.scenarios.dir', 'autodoc.scenario'].each { key ->
         def value = providers.gradleProperty(key)
         if (value.present) {
             systemProperty key, value.get()
         }
     }
+}
+
+// Only the task that runs the scenario tests
+tasks.named('test') {
     // The docs are inputs when they're verified, and outputs when the tests write them.
     if (providers.gradleProperty('autodoc.docs.verify').getOrElse('false') == 'true') {
         inputs.dir('docs').optional()
@@ -192,6 +197,11 @@ Notes:
   arguments as `#request`. Without the plugin, add
   `tasks.withType(JavaCompile).configureEach { options.compilerArgs.add('-parameters') }`.
 - **Running one test class:** `./gradlew :<app>:test --tests '...'`. The root project is `:test`.
+- **Another test task.** If the autodoc tests run from a different task, such as `integrationTest`,
+  change `tasks.named('test')` to that task, and run it in place of `test` in the commands below,
+  for example `./gradlew :<app>:integrationTest`. The `withType(Test)` block already covers every
+  test task. Declare the docs folder on one task only: Gradle treats a folder that two tasks write
+  as overlapping outputs, and stops caching both.
 
 **Repo root `.gitattributes`:**
 
