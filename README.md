@@ -526,6 +526,9 @@ Any other pattern is shown as-is in code formatting.
 - **Content type.** Stub responses need `Content-Type: application/json`.
 - **No random delays.** The docs must come out the same on every run.
 
+`docs/stub-response-bodies.md` describes ways to get realistic response bodies: from a generated
+client's model classes, by recording a test environment, or from an OpenAPI spec.
+
 ## 2.9 Generated docs
 
 By default, the tests read scenarios from `src/test/resources/scenarios` and write every format on
