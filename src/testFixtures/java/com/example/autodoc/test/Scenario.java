@@ -4,8 +4,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -52,14 +55,31 @@ public record Scenario(String description, String method, String path, Map<Strin
     /**
      * Names of the scenarios whose {@code properties} are exactly {@code properties}; for the @MethodSource of a
      * scenario test whose context runs with those properties. Use {@code Map.of()} for the default context.
+     * The autodoc.scenario system property (comma-separated names) narrows this to just those scenarios.
      */
     public static Stream<String> names(Path dir, Map<String, String> properties) throws IOException {
+        return names(dir, properties, System.getProperty("autodoc.scenario", ""));
+    }
+
+    static Stream<String> names(Path dir, Map<String, String> properties, String only) throws IOException {
+        Set<String> selected = selected(dir, only);
         List<String> matching = new ArrayList<>();
         for (String name : names(dir).toList()) {
-            if (load(dir, name).properties().equals(properties)) {
+            if ((selected.isEmpty() || selected.contains(name)) && load(dir, name).properties().equals(properties)) {
                 matching.add(name);
             }
         }
         return matching.stream();
+    }
+
+    private static Set<String> selected(Path dir, String only) {
+        Set<String> selected = Arrays.stream(only.split(",")).map(String::strip).filter(n -> !n.isEmpty())
+                .collect(Collectors.toSet());
+        List<String> unknown = selected.stream().filter(n -> !Files.exists(dir.resolve(n + ".json"))).sorted().toList();
+        if (!unknown.isEmpty()) {
+            throw new IllegalArgumentException("autodoc.scenario names no scenario in " + dir.toAbsolutePath() + ": "
+                    + unknown);
+        }
+        return selected;
     }
 }

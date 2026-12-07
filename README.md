@@ -168,7 +168,7 @@ dependencies {
 tasks.named('test') {
     useJUnitPlatform()
     // autodoc.* settings from gradle.properties or -P reach autodoc as system properties
-    ['autodoc.docs.formats', 'autodoc.docs.verify', 'autodoc.scenarios.dir'].each { key ->
+    ['autodoc.docs.formats', 'autodoc.docs.verify', 'autodoc.scenarios.dir', 'autodoc.scenario'].each { key ->
         def value = providers.gradleProperty(key)
         if (value.present) {
             systemProperty key, value.get()
@@ -532,6 +532,7 @@ autodoc.scenarios.dir=src/test/resources/flow-docs/cases
 | `autodoc.scenarios.dir` | `src/test/resources/scenarios` | The scenarios folder, relative to `<app>` (the module folder, not the repo root). The tests and Gatling both read it. A folder that doesn't exist fails the tests with its full path. |
 | `autodoc.docs.formats` | `markdown,markdown-image,mermaid` | Which formats to write |
 | `autodoc.docs.verify` | `false` | `true`: write nothing, and fail if any committed doc differs from what would be written. It also fails if a scenario has no page, meaning no test class runs its properties. Use it in CI. |
+| `autodoc.scenario` | all | Run only these scenarios, comma-separated, such as `-Pautodoc.scenario=in-stock,backorder`. A name with no scenario file fails the tests. |
 
 Output under `<app>/docs/`:
 
@@ -552,6 +553,16 @@ Typical flow:
 git add <app>/docs && git commit
 ./gradlew build -Pautodoc.docs.verify=true        # in CI: fails if anyone forgot to commit docs
 ```
+
+To run one scenario, name it and the test class that runs its properties:
+
+```bash
+./gradlew :<app>:test --tests '*FlowScenarioDocsTest' -Pautodoc.scenario=in-stock
+```
+
+Gradle's `--tests` can't pick a single scenario, because scenarios are cases of one parameterized
+test. Leaving out `--tests` fails every other scenario class: with no scenario left to run, JUnit
+reports "You must configure at least one set of arguments".
 
 ## 2.10 Optional: Gatling load test
 
