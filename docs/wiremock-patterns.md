@@ -133,21 +133,58 @@ It passes even though `SKU-2` is also in the list. It does not mean every SKU is
 
 ### One element with several values
 
-Put every condition in one filter:
+Two separate patterns, one for `sku` and one for `qty`, can each pass on a *different* element. Tie
+the checks to one element in one of these ways.
+
+**One filter.** Short, but every condition goes on one line, because a JSON string can't span
+lines:
 
 ```json
 { "matchesJsonPath": "$.items[?(@.sku == 'SKU-1' && @.qty == 2)]" }
 ```
 
-Two separate patterns, one for `sku` and one for `qty`, can each pass on a *different* element.
-
-### A field of a chosen element
-
-Pick the element with a filter, then check one of its fields:
+**The element as JSON, picked by a key.** Best for many fields. A filter always returns a list, so
+wrap the element in `[ ]`:
 
 ```json
-{ "matchesJsonPath": { "expression": "$.items[?(@.sku == 'SKU-1')].qty", "equalTo": "2" } }
+{ "matchesJsonPath": {
+    "expression": "$.items[?(@.sku == 'SKU-1')]",
+    "equalToJson": [
+      { "sku": "SKU-1",
+        "qty": 2,
+        "status": "OK",
+        "price": 10.5 }
+    ],
+    "ignoreExtraElements": true } }
 ```
+
+`ignoreExtraElements` lets the element have fields the pattern doesn't list. The placeholders from
+section 2, such as `${json-unit.ignore}`, work here too.
+
+**The element as JSON, picked by position.** An index returns the element itself, so no `[ ]`:
+
+```json
+{ "matchesJsonPath": {
+    "expression": "$.items[0]",
+    "equalToJson": {
+      "sku": "SKU-1",
+      "qty": 2,
+      "status": "OK" },
+    "ignoreExtraElements": true } }
+```
+
+Only use a position when the order is part of the contract.
+
+**One pattern per field, each picking the element by the same key.** They check the same element
+as long as the key is unique in the array:
+
+```json
+{ "matchesJsonPath": { "expression": "$.items[?(@.sku == 'SKU-1')].qty", "equalTo": "2" } },
+{ "matchesJsonPath": { "expression": "$.items[?(@.sku == 'SKU-1')].status", "equalTo": "OK" } }
+```
+
+A failure names the exact field, and each pattern can take a glossary label, so the docs page reads
+as sentences (section 5). The JSON forms above show on the page as code.
 
 ### By position
 
@@ -158,7 +195,8 @@ Pick the element with a filter, then check one of its fields:
 { "matchesJsonPath": { "expression": "$.items[-1].sku", "equalTo": "SKU-2" } }
 ```
 
-Only use a position when the order is part of the contract.
+Only use a position when the order is part of the contract. To check a whole element by position,
+see "One element with several values".
 
 ### Number of elements
 
@@ -211,7 +249,7 @@ All three of these pass:
 - The third uses `..`, which searches at any depth. It is short, but can match a field of the same
   name somewhere else in the body.
 
-### The whole array, or a whole element
+### The whole array
 
 Compare a list exactly, or in any order:
 
@@ -219,13 +257,6 @@ Compare a list exactly, or in any order:
 { "matchesJsonPath": { "expression": "$.items[*].sku", "equalToJson": ["SKU-1", "SKU-2"] } },
 { "matchesJsonPath": { "expression": "$.items[*].sku", "equalToJson": ["SKU-2", "SKU-1"],
     "ignoreArrayOrder": true } }
-```
-
-Check a chosen element against JSON. A filter always returns a list, so wrap the element in `[ ]`:
-
-```json
-{ "matchesJsonPath": { "expression": "$.items[?(@.sku == 'SKU-1')]",
-    "equalToJson": [ { "sku": "SKU-1", "qty": 2 } ], "ignoreExtraElements": true } }
 ```
 
 `ignoreExtraElements` also ignores extra array items. This pattern passes on the sample body, which
