@@ -1,0 +1,347 @@
+# WireMock patterns for scenarios
+
+Examples of WireMock's matching and response syntax, as used in scenario files. Section 3 covers
+fields inside arrays.
+
+Every example here was checked against WireMock 3.13.2, the version autodoc uses.
+
+## Where patterns go
+
+The same matchers work in three places in a scenario:
+
+| Block | What it matches |
+| --- | --- |
+| `stubs[].request` | Which downstream request gets this stub's response |
+| `expect.calls[].request` | Which downstream calls the expectation counts |
+| `expect.response.bodyPatterns` | The app's own response body |
+
+A `request` block takes the URL, method, `queryParameters`, `headers` and `bodyPatterns`.
+`expect.response.bodyPatterns` takes only body patterns.
+
+The examples match against this body:
+
+```json
+{
+  "orderId": "A1",
+  "tags": ["urgent", "gift"],
+  "items": [
+    { "sku": "SKU-1", "qty": 2, "price": 10.5, "status": "OK" },
+    { "sku": "SKU-2", "qty": 1, "price": 4, "status": "OK" }
+  ],
+  "shipments": [
+    { "id": "S1", "lines": [ { "sku": "SKU-1" } ] },
+    { "id": "S2", "lines": [ { "sku": "SKU-2" } ] }
+  ]
+}
+```
+
+## 1. Matching the URL, query and headers
+
+```json
+{ "method": "GET", "urlPath": "/inventory/stock/SKU-1" }
+```
+
+| Key | Matches |
+| --- | --- |
+| `url` | Path and query string, exactly |
+| `urlPath` | Path only, exactly. Query parameters are matched separately. |
+| `urlPathPattern` | Path by regex, such as `"/inventory/stock/SKU-[0-9]+"` |
+| `urlPattern` | Path and query by regex |
+| `urlPathTemplate` | Path with named parts, checked in `pathParameters` |
+
+A path template:
+
+```json
+{
+  "method": "GET",
+  "urlPathTemplate": "/inventory/stock/{sku}",
+  "pathParameters": { "sku": { "equalTo": "SKU-1" } }
+}
+```
+
+Query parameters and headers:
+
+```json
+{
+  "method": "GET",
+  "urlPath": "/inventory/stock/SKU-1",
+  "queryParameters": {
+    "warehouse": { "equalTo": "EAST" },
+    "debug": { "absent": true }
+  },
+  "headers": {
+    "X-Correlation-Id": { "matches": "[0-9a-f-]{36}" }
+  }
+}
+```
+
+`"method": "ANY"` matches every method.
+
+## 2. Matching body fields
+
+Each entry in `bodyPatterns` must match. `matchesJsonPath` picks a value with a
+[JsonPath](https://github.com/json-path/JsonPath) expression and checks it with a matcher:
+
+```json
+"bodyPatterns": [
+  { "matchesJsonPath": "$.orderId" },
+  { "matchesJsonPath": { "expression": "$.orderId", "equalTo": "A1" } },
+  { "matchesJsonPath": { "expression": "$.discountCode", "absent": true } },
+  { "matchesJsonPath": { "expression": "$.orderId", "matches": "A[0-9]+" } },
+  { "matchesJsonPath": { "expression": "$.orderId",
+      "and": [ { "matches": "A.*" }, { "doesNotContain": "Z" } ] } }
+]
+```
+
+| Matcher | Passes when the value |
+| --- | --- |
+| (expression only) | exists |
+| `equalTo` | equals the text. Numbers compare as text, so write `"2"`. |
+| `absent: true` | doesn't exist |
+| `contains`, `doesNotContain` | contains the text, or doesn't |
+| `matches`, `doesNotMatch` | matches the regex, or doesn't |
+| `and`, `or` | passes all, or any, of a list of matchers |
+| `equalToJson` | equals this JSON |
+
+To compare the whole body, use `equalToJson`:
+
+```json
+{ "equalToJson": { "orderId": "A1", "items": "${json-unit.ignore}" }, "ignoreExtraElements": true }
+```
+
+- `ignoreExtraElements` allows fields the pattern doesn't list.
+- `"${json-unit.ignore}"` accepts any value.
+- `"${json-unit.any-string}"` and `"${json-unit.any-number}"` accept any value of that type.
+
+## 3. Fields inside arrays
+
+### Some element has a value
+
+Use a filter, `[?(...)]`. The pattern passes when at least one element matches:
+
+```json
+{ "matchesJsonPath": "$.items[?(@.sku == 'SKU-1')]" }
+```
+
+A `[*]` path with a matcher also passes when **any** element matches:
+
+```json
+{ "matchesJsonPath": { "expression": "$.items[*].sku", "equalTo": "SKU-1" } }
+```
+
+It passes even though `SKU-2` is also in the list. It does not mean every SKU is `SKU-1`.
+
+### One element with several values
+
+Put every condition in one filter:
+
+```json
+{ "matchesJsonPath": "$.items[?(@.sku == 'SKU-1' && @.qty == 2)]" }
+```
+
+Two separate patterns, one for `sku` and one for `qty`, can each pass on a *different* element.
+
+### A field of a chosen element
+
+Pick the element with a filter, then check one of its fields:
+
+```json
+{ "matchesJsonPath": { "expression": "$.items[?(@.sku == 'SKU-1')].qty", "equalTo": "2" } }
+```
+
+### By position
+
+`[0]` is the first element, and `[-1]` the last:
+
+```json
+{ "matchesJsonPath": { "expression": "$.items[0].sku", "equalTo": "SKU-1" } },
+{ "matchesJsonPath": { "expression": "$.items[-1].sku", "equalTo": "SKU-2" } }
+```
+
+Only use a position when the order is part of the contract.
+
+### Number of elements
+
+```json
+{ "matchesJsonPath": { "expression": "$.items.length()", "equalTo": "2" } }
+```
+
+### Every element, or no element
+
+JsonPath has no "every element" check. Say that no element breaks the rule, with `absent`:
+
+```json
+{ "matchesJsonPath": { "expression": "$.items[?(@.status != 'OK')]", "absent": true } },
+{ "matchesJsonPath": { "expression": "$.items[?(@.qty <= 0)]", "absent": true } }
+```
+
+These read as "every item is OK" and "every quantity is positive". The same form checks that an
+element is missing:
+
+```json
+{ "matchesJsonPath": { "expression": "$.items[?(@.sku == 'SKU-9')]", "absent": true } }
+```
+
+### Arrays of plain values
+
+`@` is the value itself:
+
+```json
+{ "matchesJsonPath": "$.tags[?(@ == 'urgent')]" }
+```
+
+Or check the list with `contains`:
+
+```json
+{ "matchesJsonPath": { "expression": "$.tags", "contains": "urgent" } }
+```
+
+### Arrays inside arrays
+
+All three of these pass:
+
+```json
+{ "matchesJsonPath": "$.shipments[*].lines[?(@.sku == 'SKU-2')]" },
+{ "matchesJsonPath": "$.shipments[?(@.lines[?(@.sku == 'SKU-2')])]" },
+{ "matchesJsonPath": "$..lines[?(@.sku == 'SKU-2')]" }
+```
+
+- The first finds the line in any shipment.
+- The second finds the shipment that has the line.
+- The third uses `..`, which searches at any depth. It is short, but can match a field of the same
+  name somewhere else in the body.
+
+### The whole array, or a whole element
+
+Compare a list exactly, or in any order:
+
+```json
+{ "matchesJsonPath": { "expression": "$.items[*].sku", "equalToJson": ["SKU-1", "SKU-2"] } },
+{ "matchesJsonPath": { "expression": "$.items[*].sku", "equalToJson": ["SKU-2", "SKU-1"],
+    "ignoreArrayOrder": true } }
+```
+
+Check a chosen element against JSON. A filter always returns a list, so wrap the element in `[ ]`:
+
+```json
+{ "matchesJsonPath": { "expression": "$.items[?(@.sku == 'SKU-1')]",
+    "equalToJson": [ { "sku": "SKU-1", "qty": 2 } ], "ignoreExtraElements": true } }
+```
+
+`ignoreExtraElements` also ignores extra array items. This pattern passes on the sample body, which
+has two items:
+
+```json
+{ "equalToJson": { "items": [ { "sku": "SKU-1" } ] }, "ignoreExtraElements": true }
+```
+
+Use `.length()` as well if the count matters.
+
+### Comparisons, lists and regex in filters
+
+```json
+{ "matchesJsonPath": "$.items[?(@.price > 5)]" },
+{ "matchesJsonPath": "$.items[?(@.status in ['OK', 'HELD'])]" },
+{ "matchesJsonPath": "$.items[?(@.sku =~ /SKU-\\d+/)]" }
+```
+
+In JSON, a regex backslash is written twice: `\\d`.
+
+## 4. Stub responses
+
+A JSON response:
+
+```json
+"response": {
+  "status": 200,
+  "headers": { "Content-Type": "application/json" },
+  "jsonBody": { "available": 12 }
+}
+```
+
+An error from the downstream service:
+
+```json
+"response": {
+  "status": 503,
+  "headers": { "Content-Type": "application/json" },
+  "jsonBody": { "error": "Inventory unavailable" }
+}
+```
+
+A broken connection, for testing the app's error handling:
+
+```json
+"response": { "fault": "CONNECTION_RESET_BY_PEER" }
+```
+
+Other faults are `EMPTY_RESPONSE`, `MALFORMED_RESPONSE_CHUNK` and `RANDOM_DATA_THEN_CLOSE`.
+
+### Values copied from the request
+
+Response templates can copy values from the request. They need
+`"transformers": ["response-template"]` on the response:
+
+```json
+"response": {
+  "status": 200,
+  "headers": { "Content-Type": "application/json" },
+  "jsonBody": {
+    "firstSku": "{{jsonPath request.body '$.items[0].sku'}}",
+    "count": "{{size (jsonPath request.body '$.items')}}"
+  },
+  "transformers": ["response-template"]
+}
+```
+
+This returns `{"firstSku":"SKU-1","count":"2"}`. Values come out as text.
+
+To build an array with one entry per request item, loop with `#each`. The template goes in `body`,
+as a string:
+
+```json
+"response": {
+  "status": 200,
+  "headers": { "Content-Type": "application/json" },
+  "body": "[{{#each (jsonPath request.body '$.items') as |item|}}{\"sku\":\"{{item.sku}}\",\"price\":1}{{#unless @last}},{{/unless}}{{/each}}]",
+  "transformers": ["response-template"]
+}
+```
+
+This returns `[{"sku":"SKU-1","price":1},{"sku":"SKU-2","price":1}]`.
+
+Prefer fixed bodies. A scenario reads more clearly when the stub shows exactly what comes back.
+
+### Delays
+
+Avoid `delayDistribution`: random delays make the docs differ between runs.
+`fixedDelayMilliseconds` is stable, but it slows the tests.
+
+## 5. How patterns read on the docs page
+
+The "Expected behavior" section turns common patterns into sentences. Anything else is shown as
+code.
+
+| Pattern | Reads as |
+| --- | --- |
+| `{ "expression": "$.items.length()", "equalTo": "2" }` | Items has 2 entries |
+| `{ "expression": "$.items[0].sku", "equalTo": "SKU-1" }` | Sku (Items #1) is SKU-1 |
+| `{ "expression": "$.items[*].sku", "equalTo": "SKU-1" }` | `$.items[*].sku` is SKU-1 |
+| `"$.items[?(@.sku == 'SKU-1')]"` | `$.items[?(@.sku == 'SKU-1')]` is provided |
+| `{ "expression": "$.items[?(@.qty <= 0)]", "absent": true }` | `$.items[?(@.qty <= 0)]` is not provided |
+
+Filters and `[*]` paths read poorly as code. Give them a label in `autodoc-glossary.json`, using the expression
+exactly as written in the scenario:
+
+```json
+{
+  "fields": {
+    "$.items[?(@.sku == 'SKU-1')]": "A line for SKU-1",
+    "$.items[?(@.qty <= 0)]": "A line with zero quantity",
+    "$.items[*].sku": "Any line's SKU"
+  }
+}
+```
+
+These read as "A line for SKU-1 is provided", "A line with zero quantity is not provided" and "Any
+line's SKU is SKU-1".
