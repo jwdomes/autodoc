@@ -12,17 +12,22 @@ The same matchers work in three places in a scenario:
 | Block | What it matches |
 | --- | --- |
 | `stubs[].request` | Which downstream request gets this stub's response |
-| `expect.calls[].request` | Which downstream calls the expectation counts |
+| `expect.calls[].request` | Which downstream calls the expectation counts. Next to `request`, `count` gives the exact number and `why` the reason. |
 | `expect.response.bodyPatterns` | The app's own response body |
 
 A `request` block takes the URL, method, `queryParameters`, `headers` and `bodyPatterns`.
-`expect.response.bodyPatterns` takes only body patterns.
+`expect.response.bodyPatterns` takes only body patterns. Section 5 shows a complete `expect` block.
 
 The examples match against this body:
 
 ```json
 {
   "orderId": "A1",
+  "customer": {
+    "id": "C1",
+    "tier": "GOLD",
+    "address": { "city": "Springfield", "country": "US" }
+  },
   "tags": ["urgent", "gift"],
   "items": [
     { "sku": "SKU-1", "qty": 2, "price": 10.5, "status": "OK" },
@@ -113,6 +118,31 @@ To compare the whole body, use `equalToJson`:
 - `"${json-unit.ignore}"` accepts any value.
 - `"${json-unit.any-string}"` and `"${json-unit.any-number}"` accept any value of that type.
 
+### Several fields of one object
+
+An object that isn't in an array has only one copy, so separate patterns all check the same object:
+
+```json
+{ "matchesJsonPath": { "expression": "$.customer.id", "equalTo": "C1" } },
+{ "matchesJsonPath": { "expression": "$.customer.tier", "equalTo": "GOLD" } },
+{ "matchesJsonPath": { "expression": "$.customer.address.country", "equalTo": "US" } }
+```
+
+Each one reads as a sentence on the docs page. For many fields, compare the object as JSON instead:
+
+```json
+{ "matchesJsonPath": {
+    "expression": "$.customer",
+    "equalToJson": {
+      "id": "C1",
+      "tier": "GOLD",
+      "address": { "country": "US" } },
+    "ignoreExtraElements": true } }
+```
+
+`ignoreExtraElements` applies at every level, so `address` can have fields the pattern doesn't list.
+Without it, the object must match exactly.
+
 ## 3. Fields inside arrays
 
 ### Some element has a value
@@ -184,7 +214,7 @@ as long as the key is unique in the array:
 ```
 
 A failure names the exact field, and each pattern can take a glossary label, so the docs page reads
-as sentences (section 5). The JSON forms above show on the page as code.
+as sentences (section 6). The JSON forms above show on the page as code.
 
 ### By position
 
@@ -348,7 +378,87 @@ Prefer fixed bodies. A scenario reads more clearly when the stub shows exactly w
 Avoid `delayDistribution`: random delays make the docs differ between runs.
 `fixedDelayMilliseconds` is stable, but it slows the tests.
 
-## 5. How patterns read on the docs page
+## 5. A complete `expect` block
+
+Expectations for an app that checks stock for each line, asks for one quote and returns the order.
+The `POST /pricing/quote` request carries the sample body.
+
+```json
+"expect": {
+  "calls": [
+    { "request": { "method": "GET", "urlPathTemplate": "/inventory/stock/{sku}" },
+      "count": 2, "why": "Each line needs a stock check" },
+    { "request": { "method": "GET", "urlPath": "/inventory/stock/SKU-1",
+        "queryParameters": { "warehouse": { "equalTo": "EAST" } } },
+      "count": 1 },
+    { "request": { "method": "POST", "urlPath": "/pricing/quote",
+        "headers": { "Content-Type": { "contains": "application/json" } },
+        "bodyPatterns": [
+          { "matchesJsonPath": { "expression": "$.orderId", "equalTo": "A1" } },
+          { "matchesJsonPath": {
+              "expression": "$.customer",
+              "equalToJson": {
+                "id": "C1",
+                "tier": "GOLD",
+                "address": { "country": "US" } },
+              "ignoreExtraElements": true } },
+          { "matchesJsonPath": { "expression": "$.items.length()", "equalTo": "2" } },
+          { "matchesJsonPath": {
+              "expression": "$.items[?(@.sku == 'SKU-1')]",
+              "equalToJson": [ { "sku": "SKU-1", "qty": 2 } ],
+              "ignoreExtraElements": true } },
+          { "matchesJsonPath": { "expression": "$.discountCode", "absent": true } }
+        ] },
+      "count": 1, "why": "One quote covers the whole order" },
+    { "request": { "method": "POST", "urlPath": "/pricing/quote",
+        "bodyPatterns": [ { "matchesJsonPath": "$.items[?(@.qty <= 0)]" } ] },
+      "count": 0, "why": "Lines with no quantity are dropped before pricing" },
+    { "request": { "method": "POST", "urlPath": "/backorder" },
+      "count": 0, "why": "Both items are in stock" }
+  ],
+  "response": { "bodyPatterns": [
+    { "matchesJsonPath": { "expression": "$.status", "equalTo": "PLACED" } },
+    { "matchesJsonPath": { "expression": "$.lines.length()", "equalTo": "2" } },
+    { "matchesJsonPath": {
+        "expression": "$.lines[?(@.sku == 'SKU-1')]",
+        "equalToJson": [ { "sku": "SKU-1", "price": 21.0 } ],
+        "ignoreExtraElements": true } }
+  ] }
+}
+```
+
+- **`count`.** Leave it out for "at least once". `count: 0` with only a method and URL means "not
+  called at all".
+- **`count: 0` with body patterns** means "not called with these values". In the example, the quote
+  is called, but never with a line whose quantity is 0 or less.
+- **Two entries can share an endpoint.** Each entry counts the calls that match its own pattern.
+
+The docs page shows it like this:
+
+```markdown
+- **`GET /inventory/stock/{sku}`** is called 2 times — Each line needs a stock check.
+- **`GET /inventory/stock/SKU-1`** is called once.
+  - Query parameter warehouse is EAST
+- **`POST /pricing/quote`** is called once — One quote covers the whole order.
+  - Header Content-Type matches `{"contains":"application/json"}`
+  - Order id is A1
+  - Matches `{"matchesJsonPath":{"expression":"$.customer",...}}`
+  - Items has 2 entries
+  - Matches `{"matchesJsonPath":{"expression":"$.items[?(@.sku == 'SKU-1')]",...}}`
+  - Discount code is not provided
+- **`POST /pricing/quote`** is not called with these values — Lines with no quantity are dropped before pricing.
+  - `$.items[?(@.qty <= 0)]` is provided
+- **`POST /backorder`** is not called — Both items are in stock.
+- **The response:**
+  - Status is PLACED
+  - Lines has 2 entries
+  - Matches `{"matchesJsonPath":{"expression":"$.lines[?(@.sku == 'SKU-1')]",...}}`
+```
+
+The `Matches` lines show the full pattern on the page; they are shortened here. To make them read as
+sentences, use one pattern per field, as in section 3.
+
+## 6. How patterns read on the docs page
 
 The "Expected behavior" section turns common patterns into sentences. Anything else is shown as
 code.
