@@ -338,6 +338,69 @@ A broken connection, for testing the app's error handling:
 
 Other faults are `EMPTY_RESPONSE`, `MALFORMED_RESPONSE_CHUNK` and `RANDOM_DATA_THEN_CLOSE`.
 
+### Different responses to repeated calls
+
+Sometimes the app calls the same endpoint twice in a row, and each call needs a different answer.
+For example, a status check returns `PENDING` and then `DONE`.
+
+**First, look for a difference between the calls.** If they differ in a query parameter, header or
+body field, give each stub a pattern on that value. Each stub then matches only its own call. This
+needs nothing else, and it behaves the same under load.
+
+**If the calls are identical, use a state machine.** WireMock has no list of responses to return in
+order. It does have named state machines, which it calls "scenarios". These are not autodoc's
+scenario files. A state machine works like this:
+
+- It has a name, set by `scenarioName`, and a current state. Every state machine starts in the
+  state `Started`.
+- A stub with `requiredScenarioState` only matches while the current state has that value.
+- When that stub matches, the state changes to its `newScenarioState`.
+
+Two stubs for the same request:
+
+```json
+"stubs": [
+  { "scenarioName": "order-status-A1",
+    "requiredScenarioState": "Started",
+    "newScenarioState": "second call",
+    "request": { "method": "GET", "urlPath": "/status/A1" },
+    "response": { "status": 200, "headers": { "Content-Type": "application/json" },
+                  "jsonBody": { "state": "PENDING" } } },
+  { "scenarioName": "order-status-A1",
+    "requiredScenarioState": "second call",
+    "newScenarioState": "Started",
+    "request": { "method": "GET", "urlPath": "/status/A1" },
+    "response": { "status": 200, "headers": { "Content-Type": "application/json" },
+                  "jsonBody": { "state": "DONE" } } }
+]
+```
+
+What happens on each call:
+
+| Call | State before | Stub that matches | Response | State after |
+| --- | --- | --- | --- | --- |
+| 1 | `Started` | the first | `PENDING` | `second call` |
+| 2 | `second call` | the second | `DONE` | `Started` |
+| 3 | `Started` | the first | `PENDING` | `second call` |
+
+- **The state names are labels you choose,** except `Started`. Name them after the step, such as
+  `second call` or `after retry`.
+- **For three or more responses,** add a stub per call and chain the states: `Started`, then
+  `second call`, then `third call`.
+- **The last stub returns to `Started`,** so the sequence repeats. Without that, every later call
+  gets the last response.
+- **Every scenario run starts at `Started`.** autodoc resets WireMock before loading each scenario's
+  stubs.
+- **Check the number of calls** with `count` in `expect.calls`:
+  `{ "request": { "method": "GET", "urlPath": "/status/A1" }, "count": 2 }`.
+
+**Under Gatling,** all scenario files' stubs are loaded into one WireMock at once:
+
+- **Use a `scenarioName` unique to the scenario file.** Two files with the same name would move each
+  other's state.
+- **Concurrent users share one state.** Any one user can get either response, so the order only
+  holds overall.
+
 ### Values copied from the request
 
 Response templates can copy values from the request. They need
