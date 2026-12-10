@@ -285,6 +285,26 @@ public ProblemDetail inventoryFailed(InventoryException e) { ... }
   expectations (section 2.8).
 - **Client libraries you don't own.** Annotate the app method that calls the client, and add the
   `downstreamCallsAreSteps` rule (section 2.7).
+- **Steps on other threads.** A step finds its parent through Micrometer's current observation,
+  which belongs to the thread. A step run inside `CompletableFuture.supplyAsync` or an executor has
+  no parent, so its arrow comes from the controller after every other step. To keep it nested, take
+  the current observation before handing off, and open it on the other thread:
+
+  ```java
+  Observation parent = Objects.requireNonNullElse(observations.getCurrentObservation(), Observation.NOOP);
+  CompletableFuture<Quote> quote = CompletableFuture.supplyAsync(() -> {
+      try (Observation.Scope scope = parent.openScope()) {
+          return pricingClient.quote(request);      // a @FlowStep method on another bean
+      }
+  });
+  ```
+
+  `observations` is the app's `ObservationRegistry`, injected through the constructor. Read
+  `parent` on the calling thread: inside the lambda there's nothing to read. With autodoc off it's
+  harmless, and it keeps tracing spans nested too. Finish the work, with `join()` or `get()`,
+  before the request returns. Otherwise a step still running when the response is sent can be
+  missing from the docs, or differ between runs. Each step stays under its caller even if the caller returned first. `AsyncStepsTest` shows
+  the diagram with and without it.
 
 **Rules**, enforced by `AutodocRules`:
 
@@ -642,6 +662,8 @@ The simulation ignores `expect`.
 ## Limits
 
 - **Spring MVC only.** WebFlux would need context propagation to keep steps nested across threads.
+- **Other threads.** A step on another thread needs its caller's observation opened there (section
+  2.5), which is a small change to app code.
 - **Proxies.** Calls within one class, and `private`, `final` or `static` methods, aren't recorded.
   `docs/load-time-weaving.md` proposes a fix.
 - **Parallel calls.** Steps that overlap in time are drawn inside a `par` block.
