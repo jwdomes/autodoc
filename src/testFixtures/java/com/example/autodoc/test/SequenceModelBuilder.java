@@ -89,10 +89,10 @@ final class SequenceModelBuilder {
         items.add(new Message(from, to, step.action, Arrow.CALL));
         addSiblings(step.children, to, participants, items);
         if (!from.equals(to)) {
-            Throwable error = step.context.getError();
-            items.add(error == null
+            String failure = step.failure();
+            items.add(failure == null
                     ? new Message(to, from, "response", Arrow.REPLY)
-                    : new Message(to, from, error.getClass().getSimpleName(), Arrow.FAILED));
+                    : new Message(to, from, failure, Arrow.FAILED));
         }
     }
 

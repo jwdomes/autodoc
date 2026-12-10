@@ -284,7 +284,8 @@ public ProblemDetail inventoryFailed(InventoryException e) { ... }
 - **Decisions aren't annotated.** Which systems are called, and why, is stated by each scenario's
   expectations (section 2.8).
 - **Client libraries you don't own.** Annotate the app method that calls the client, and add the
-  `downstreamCallsAreSteps` rule (section 2.7).
+  `downstreamCallsAreSteps` rule (section 2.7). If service code calls the clients directly, with no
+  method per call to annotate, `docs/downstream-call-steps.md` names each call from WireMock instead.
 
 **Rules**, enforced by `AutodocRules`:
 
@@ -513,6 +514,8 @@ Any other pattern is shown as-is in code formatting.
 ```
 
 - **Endpoint keys** are `"<METHOD> <url>"`.
+- **`calls`** (optional) names downstream calls that have no `@FlowStep`. See
+  `docs/downstream-call-steps.md`.
 - **Field keys** are the JsonPath expressions as written in the patterns. A `[*]` key labels every
   index.
 - **Fallbacks.** An unlabeled field becomes its tidied name, so `$.documentNumber` reads
