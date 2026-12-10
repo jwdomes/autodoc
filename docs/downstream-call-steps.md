@@ -118,8 +118,9 @@ In this order:
 
 The change is all in the test-fixtures source set,
 `src/testFixtures/java/com/example/autodoc/test/`. If you renamed the package with
-`scripts/change-group.sh`, change the `package` lines and imports to match. The full diff is in the
-pull request that added this guide.
+`scripts/change-group.sh`, change the `package` lines and imports to match. The full diff is in
+[pull request #19](https://github.com/jwdomes/autodoc/pull/19), or run
+`gh pr diff 19 --repo jwdomes/autodoc`.
 
 | File | Change |
 | --- | --- |
