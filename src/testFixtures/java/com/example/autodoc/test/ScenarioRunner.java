@@ -13,6 +13,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -38,6 +39,7 @@ public class ScenarioRunner {
     private final SequenceModelBuilder diagrams;
     private final ScenarioMarkdown pages;
     private final ExpectationText expectationText;
+    private final List<AutodocWireMock.NamedCall> namedCalls;
 
     public ScenarioRunner(AutodocSettings settings, WireMockExtension wireMock) {
         this(settings, wireMock, DocWriter.fromSystemProperties());
@@ -47,14 +49,18 @@ public class ScenarioRunner {
         this.settings = settings;
         this.wireMock = wireMock;
         this.writer = writer;
-        Map<String, String> labels = FlowParticipants.labels(settings.importClasses());
+        Map<String, String> labels = new HashMap<>(FlowParticipants.labels(settings.importClasses()));
+        labels.putIfAbsent(AutodocWireMock.UNNAMED, AutodocWireMock.UNNAMED_LABEL);
         this.diagrams = new SequenceModelBuilder(labels, settings);
         this.pages = new ScenarioMarkdown(labels);
+        Glossary glossary;
         try {
-            this.expectationText = new ExpectationText(Glossary.load(settings.glossaryFile()));
+            glossary = Glossary.load(settings.glossaryFile());
         } catch (IOException e) {
             throw new UncheckedIOException("Can't read the glossary " + settings.glossaryFile(), e);
         }
+        this.expectationText = new ExpectationText(glossary);
+        this.namedCalls = AutodocWireMock.namedCalls(glossary);
     }
 
     public void run(String name, MockMvc mvc, FlowRecorder recorder) throws Exception {
@@ -72,10 +78,16 @@ public class ScenarioRunner {
             wireMock.getRuntimeInfo().getWireMock().register(mapping);
         }
 
-        MvcResult result = mvc.perform(request(HttpMethod.valueOf(scenario.method()), scenario.path())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(scenario.request().toString()))
-                .andReturn();
+        MvcResult result;
+        AutodocWireMock.start(recorder, namedCalls);
+        try {
+            result = mvc.perform(request(HttpMethod.valueOf(scenario.method()), scenario.path())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(scenario.request().toString()))
+                    .andReturn();
+        } finally {
+            AutodocWireMock.stop();
+        }
         MockHttpServletResponse response = result.getResponse();
         List<FlowRecorder.Step> roots = recorder.roots();
         List<String> problems = roots.stream().flatMap(FlowRecorder.Step::flatten)

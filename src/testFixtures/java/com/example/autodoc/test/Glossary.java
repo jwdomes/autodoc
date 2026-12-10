@@ -3,17 +3,33 @@ package com.example.autodoc.test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Business labels for endpoints ("POST /partner-b/matches") and fields (JsonPath expressions as written in
- * the expectations). Anything without a label gets a fallback, so the file is optional.
+ * the expectations), and the step names of downstream calls (see {@link AutodocWireMock}). Anything without
+ * a label gets a fallback, so the file is optional.
  */
-public record Glossary(Map<String, String> endpoints, Map<String, String> fields) {
+public record Glossary(Map<String, String> endpoints, Map<String, String> fields, List<Call> calls) {
+
+    /**
+     * A downstream call drawn as a step.
+     *
+     * @param request a WireMock request pattern, matched against each request WireMock receives
+     */
+    public record Call(String step, String participant, JsonNode request) {
+        public Call {
+            if (step == null || participant == null || request == null) {
+                throw new IllegalArgumentException("Each entry in calls needs step, participant and request");
+            }
+        }
+    }
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Pattern INDEX = Pattern.compile("^(.*)\\[(\\d+)]$");
@@ -22,10 +38,15 @@ public record Glossary(Map<String, String> endpoints, Map<String, String> fields
     public Glossary {
         endpoints = endpoints == null ? Map.of() : Map.copyOf(endpoints);
         fields = fields == null ? Map.of() : Map.copyOf(fields);
+        calls = calls == null ? List.of() : List.copyOf(calls);
+    }
+
+    public Glossary(Map<String, String> endpoints, Map<String, String> fields) {
+        this(endpoints, fields, null);
     }
 
     static Glossary load(Path file) throws IOException {
-        return Files.exists(file) ? JSON.readValue(Files.readString(file), Glossary.class) : new Glossary(null, null);
+        return Files.exists(file) ? JSON.readValue(Files.readString(file), Glossary.class) : new Glossary(null, null, null);
     }
 
     /** The endpoint's label, or the endpoint itself in code formatting. */
