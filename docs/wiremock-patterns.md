@@ -436,10 +436,80 @@ This returns `[{"sku":"SKU-1","price":1},{"sku":"SKU-2","price":1}]`.
 
 Prefer fixed bodies. A scenario reads more clearly when the stub shows exactly what comes back.
 
-### Delays
+### Delays and timeouts
 
-Avoid `delayDistribution`: random delays make the docs differ between runs.
-`fixedDelayMilliseconds` is stable, but it slows the tests.
+A slow response. WireMock waits this long before it sends anything:
+
+```json
+"response": {
+  "status": 200,
+  "headers": { "Content-Type": "application/json" },
+  "jsonBody": { "price": 10 },
+  "fixedDelayMilliseconds": 1000
+}
+```
+
+**Forcing a timeout.** WireMock has no "timeout" response. Make the delay longer than the app's
+timeout, and the app's client gives up on its own:
+
+1. Make the app's timeout short in the test, so the test stays fast. Set it in the scenario test
+   class's `@SpringBootTest(properties = ...)`, or in the scenario's `properties`, such as
+   `{ "partner-a.read-timeout": "200ms" }`. Use whatever property your client reads.
+2. Give the stub a delay well past that timeout, such as `1000`. A delay close to the timeout makes
+   the test flaky.
+
+If the exception leaves the `@FlowStep` method that made the call, the diagram shows a failed
+reply, named after the exception.
+
+A slow error, for a service that fails only after a wait:
+
+```json
+"response": { "status": 503, "fixedDelayMilliseconds": 300 }
+```
+
+A body that arrives slowly, in pieces. This tests a read timeout that fires partway through the
+response. WireMock sends the body in 5 chunks spread over 1 second:
+
+```json
+"response": {
+  "status": 200,
+  "body": "0123456789",
+  "chunkedDribbleDelay": { "numberOfChunks": 5, "totalDuration": 1000 }
+}
+```
+
+**A timeout, then a successful retry.** Combine a delay with a state machine (see
+[Different responses to repeated calls](#different-responses-to-repeated-calls)). The first call
+times out and the retry gets an answer:
+
+```json
+"stubs": [
+  { "scenarioName": "quote-retry",
+    "requiredScenarioState": "Started",
+    "newScenarioState": "retry",
+    "request": { "method": "GET", "urlPath": "/quote" },
+    "response": { "status": 200, "jsonBody": { "price": 10 }, "fixedDelayMilliseconds": 1000 } },
+  { "scenarioName": "quote-retry",
+    "requiredScenarioState": "retry",
+    "newScenarioState": "Started",
+    "request": { "method": "GET", "urlPath": "/quote" },
+    "response": { "status": 200, "jsonBody": { "price": 10 } } }
+]
+```
+
+The state changes as soon as WireMock matches the first call, even though the app gave up waiting.
+So the retry always gets the fast stub.
+
+Things to know:
+
+- **Avoid `delayDistribution`.** Random delays make the docs differ between runs.
+- **Delays slow the tests.** Keep them short, and only in scenarios about slowness.
+- **`orTimeout` on a `CompletableFuture`** stops waiting, but the call keeps running in the
+  background. The step can then be missing from the docs, or differ between runs. A timeout on the
+  HTTP client itself ends the call, so prefer testing that one. See README section 2.5, "Steps on
+  other threads".
+- **A fault fails at once,** with no wait. Use `"fault": "CONNECTION_RESET_BY_PEER"` (above) to test a
+  dropped connection, and a delay to test a slow one.
 
 ## 5. A complete `expect` block
 
