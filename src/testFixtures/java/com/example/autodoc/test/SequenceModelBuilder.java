@@ -17,12 +17,15 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 
 /**
  * A step on another participant gets a call and a return (a failed return, with the exception name, on
- * failure), a step on the same participant becomes a self-message, notes become notes, and overlapping
- * siblings form a par block.
+ * failure), a step on the same participant becomes a self-message, notes become notes, a published Kafka
+ * message becomes a one-way arrow to {@link #KAFKA}, and overlapping siblings form a par block.
  */
 final class SequenceModelBuilder {
 
     static final String UPSTREAM = "UPSTREAM";
+
+    /** Kafka's lifeline: where a Kafka scenario's messages come from, and where published messages go. */
+    static final String KAFKA = "KAFKA";
 
     private final Map<String, String> labels;
     private final AutodocSettings settings;
@@ -38,7 +41,7 @@ final class SequenceModelBuilder {
      * caller actually got. With no roots, the request was rejected before any step ran.
      */
     SequenceModel build(List<FlowRecorder.Step> roots, int status, String requestLine, Exception resolved) {
-        String receiver = roots.isEmpty() ? settings.entryParticipant() : roots.get(0).participant;
+        String receiver = receiver(roots);
         List<String> participants = new ArrayList<>(List.of(UPSTREAM, receiver));
         List<Item> items = new ArrayList<>();
 
@@ -46,16 +49,50 @@ final class SequenceModelBuilder {
             items.add(new Message(UPSTREAM, receiver, requestLine, Arrow.CALL));
             items.add(new Note(List.of(receiver), "Rejected before controller — " + rejection(resolved)));
         } else {
-            FlowRecorder.Step entry = roots.get(0);
-            addNotes(entry, UPSTREAM, receiver, items);
-            items.add(new Message(UPSTREAM, receiver, entry.action, Arrow.CALL));
-            addSiblings(entry.children, receiver, participants, items);
-            for (FlowRecorder.Step handler : roots.subList(1, roots.size())) {
-                addStep(handler, receiver, participants, items);
-            }
+            addEntry(roots, UPSTREAM, receiver, participants, items);
         }
         items.add(new Message(receiver, UPSTREAM, status + " " + HttpStatus.valueOf(status).getReasonPhrase(),
                 Arrow.REPLY));
+        return model(participants, items);
+    }
+
+    /**
+     * A Kafka scenario: the first root is the listener that received the messages from {@code topic}. A listener
+     * that threw ends with a failed return to Kafka naming {@code failure}; one that finished has no final arrow.
+     */
+    SequenceModel buildKafka(List<FlowRecorder.Step> roots, String topic, Throwable failure) {
+        String receiver = receiver(roots);
+        List<String> participants = new ArrayList<>(List.of(KAFKA, receiver));
+        List<Item> items = new ArrayList<>();
+
+        if (roots.isEmpty()) {
+            items.add(new Message(KAFKA, receiver, topic, Arrow.CALL));
+            items.add(new Note(List.of(receiver), "No flow steps recorded"));
+        } else {
+            addEntry(roots, KAFKA, receiver, participants, items);
+        }
+        if (failure != null) {
+            items.add(new Message(receiver, KAFKA, failure.getClass().getSimpleName(), Arrow.FAILED));
+        }
+        return model(participants, items);
+    }
+
+    private String receiver(List<FlowRecorder.Step> roots) {
+        return roots.isEmpty() ? settings.entryParticipant() : roots.get(0).participant;
+    }
+
+    private void addEntry(List<FlowRecorder.Step> roots, String source, String receiver, List<String> participants,
+                          List<Item> items) {
+        FlowRecorder.Step entry = roots.get(0);
+        addNotes(entry, source, receiver, items);
+        items.add(new Message(source, receiver, entry.action, Arrow.CALL));
+        addSiblings(entry.children, receiver, participants, items);
+        for (FlowRecorder.Step handler : roots.subList(1, roots.size())) {
+            addStep(handler, receiver, participants, items);
+        }
+    }
+
+    private SequenceModel model(List<String> participants, List<Item> items) {
         return new SequenceModel(participants.stream().map(p -> new Participant(p, displayName(p))).toList(), items);
     }
 
@@ -73,7 +110,7 @@ final class SequenceModelBuilder {
         if (UPSTREAM.equals(participant)) {
             return settings.upstreamLabel();
         }
-        String label = labels.get(participant);
+        String label = KAFKA.equals(participant) ? labels.getOrDefault(KAFKA, "Kafka") : labels.get(participant);
         if (label == null) {
             throw new IllegalStateException("No @FlowParticipant declares id " + participant);
         }
@@ -85,11 +122,15 @@ final class SequenceModelBuilder {
         if (!participants.contains(to)) {
             participants.add(to);
         }
+        if (step.isPublished()) {
+            items.add(new Message(from, to, step.action, Arrow.CALL));
+            return;
+        }
         addNotes(step, from, to, items);
         items.add(new Message(from, to, step.action, Arrow.CALL));
         addSiblings(step.children, to, participants, items);
         if (!from.equals(to)) {
-            Throwable error = step.context.getError();
+            Throwable error = step.error();
             items.add(error == null
                     ? new Message(to, from, "response", Arrow.REPLY)
                     : new Message(to, from, error.getClass().getSimpleName(), Arrow.FAILED));
@@ -98,7 +139,7 @@ final class SequenceModelBuilder {
 
     /** A step's notes are evaluated before it runs, so they come just before its call. */
     private static void addNotes(FlowRecorder.Step step, String from, String to, List<Item> items) {
-        List<String> over = from.equals(to) || UPSTREAM.equals(from) ? List.of(to) : List.of(from, to);
+        List<String> over = from.equals(to) || UPSTREAM.equals(from) || KAFKA.equals(from) ? List.of(to) : List.of(from, to);
         step.notes.forEach(note -> items.add(new Note(over, note.text())));
     }
 

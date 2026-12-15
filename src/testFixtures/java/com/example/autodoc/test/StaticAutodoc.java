@@ -82,9 +82,11 @@ public final class StaticAutodoc {
                 """);
         for (String name : Scenario.names(settings.scenariosDir()).toList()) {
             Scenario scenario = Scenario.load(settings.scenariosDir(), name);
-            sb.append("| [%s](flows/%s.md) | %s | `%s %s` | %s | %d |\n".formatted(name, name,
-                    scenario.description(), scenario.method(), scenario.path(), properties(scenario),
-                    scenario.expectedStatus()));
+            String request = scenario.isKafka() ? "Kafka " + scenario.topic() : scenario.method() + " " + scenario.path();
+            String expected = scenario.isKafka() ? ScenarioMarkdown.outcome(scenario.expectedException())
+                    : String.valueOf(scenario.expectedStatus());
+            sb.append("| [%s](flows/%s.md) | %s | `%s` | %s | %s |\n".formatted(name, name,
+                    scenario.description(), request, properties(scenario), expected));
         }
         return sb.toString();
     }

@@ -34,6 +34,14 @@ final class ExpectationText {
             sb.append('\n');
             details.forEach(d -> sb.append("  - ").append(d).append('\n'));
         }
+        for (Expectations.Call message : expectations.messages()) {
+            sb.append("- **").append(topic(message)).append("** ").append(publishPhrase(message));
+            List<String> details = details(message.json());
+            sb.append(message.count() != null && message.count() == 0 && !details.isEmpty() ? " with these values" : "");
+            sb.append(message.why() == null ? "." : " — " + message.why() + (message.why().endsWith(".") ? "" : "."));
+            sb.append('\n');
+            details.forEach(d -> sb.append("  - ").append(d).append('\n'));
+        }
         if (!expectations.response().isEmpty()) {
             sb.append("- **The response:**\n");
             expectations.response().forEach(c -> sb.append("  - ").append(bodyPattern(c.json())).append('\n'));
@@ -49,13 +57,25 @@ final class ExpectationText {
     }
 
     String countPhrase(Expectations.Call call) {
+        return countPhrase(call, "called");
+    }
+
+    String topic(Expectations.Call message) {
+        return "A message to " + message.json().get("topic").asString();
+    }
+
+    String publishPhrase(Expectations.Call message) {
+        return countPhrase(message, "published");
+    }
+
+    private static String countPhrase(Expectations.Call call, String verb) {
         if (call.count() == null) {
-            return "is called";
+            return "is " + verb;
         }
         return switch (call.count()) {
-            case 0 -> "is not called";
-            case 1 -> "is called once";
-            default -> "is called " + call.count() + " times";
+            case 0 -> "is not " + verb;
+            case 1 -> "is " + verb + " once";
+            default -> "is " + verb + " " + call.count() + " times";
         };
     }
 

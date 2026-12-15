@@ -25,6 +25,7 @@ public class FlowRecorder {
     }
 
     static final class Step {
+        /** Null for a published message, which has no observation of its own. */
         final Observation.Context context;
         final String action;
         final String participant;
@@ -40,8 +41,27 @@ public class FlowRecorder {
             this.startSeq = startSeq;
         }
 
+        /** A Kafka message sent to {@code topic}: drawn as a one-way arrow, finished as soon as it's sent. */
+        static Step published(String topic, long seq) {
+            Step step = new Step(null, topic, SequenceModelBuilder.KAFKA, seq);
+            step.stopSeq = seq;
+            return step;
+        }
+
+        boolean isPublished() {
+            return context == null;
+        }
+
+        /** The exception the step threw, or null. */
+        Throwable error() {
+            return context == null ? null : context.getError();
+        }
+
         /** A note that failed to evaluate, or null. */
         String problem() {
+            if (context == null) {
+                return null;
+            }
             KeyValue problem = context.getHighCardinalityKeyValue(AutodocObservationKeys.PROBLEM_KEY);
             return problem == null ? null : problem.getValue();
         }
@@ -109,10 +129,34 @@ public class FlowRecorder {
         return roots.stream().sorted(Comparator.comparingLong(s -> s.startSeq)).toList();
     }
 
+    /**
+     * Records a Kafka message sent to {@code topic} under the step that was running when it was sent, found from
+     * the observation current on the sending thread. With none, it goes under the first step. A step whose
+     * participant is {@link SequenceModelBuilder#KAFKA} already stands for the send, so nothing is added under it.
+     */
+    void published(Observation current, String topic) {
+        Step sender = current == null ? null : stepOrNearestParent(current.getContextView());
+        if (sender == null) {
+            List<Step> roots = roots();
+            if (roots.isEmpty()) {
+                return;
+            }
+            sender = roots.get(0);
+        }
+        if (!sender.participant.equals(SequenceModelBuilder.KAFKA)) {
+            sender.children.add(Step.published(topic, seq.incrementAndGet()));
+        }
+    }
+
     public void clear() {
         roots.clear();
         byContext.clear();
         seq.set(0);
+    }
+
+    private Step stepOrNearestParent(Observation.ContextView ctx) {
+        Step step = byContext.get(ctx);
+        return step != null ? step : nearestFlowParent(ctx);
     }
 
     private Step nearestFlowParent(Observation.ContextView ctx) {

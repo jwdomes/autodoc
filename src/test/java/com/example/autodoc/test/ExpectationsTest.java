@@ -58,7 +58,7 @@ class ExpectationsTest {
     }
 
     private List<String> failures(String expect) {
-        return Expectations.parse(JSON.readTree(expect), "test").failures(log(), RESPONSE, text);
+        return Expectations.parse(JSON.readTree(expect), "test").failures(log(), RESPONSE, List.of(), text);
     }
 
     @Test
