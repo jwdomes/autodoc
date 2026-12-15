@@ -492,6 +492,7 @@ folder set by `autodoc.scenarios.dir` (2.9). The file name is the scenario's nam
 | `method`, `path`, `request` | The request sent to the app |
 | `properties` | Optional, for example `{ "pricing.use-new": "true" }`. Only the test class with exactly these properties runs the scenario. |
 | `expectedStatus` | The status the app must return |
+| `messages`, `expectedException` | In place of the four request fields, for a flow that starts at a `@KafkaListener`. See `docs/kafka-scenarios.md`. |
 | `expect` | Optional expectations, below |
 | `stubs` | Standard WireMock mappings. Paths start with the prefixes set in `downstreamUrls`. |
 
@@ -505,6 +506,8 @@ folder set by `autodoc.scenarios.dir` (2.9). The file name is the scenario's nam
   values". For "not called at all", give only the method and URL.
 - **`expect.response.bodyPatterns`** checks the app's response body with WireMock matchers.
   `expectedStatus` covers the status.
+- **`expect.messages`** checks the Kafka messages the app publishes: a `topic`, plus optional
+  `headers`, `bodyPatterns`, `count` and `why`. See `docs/kafka-scenarios.md`.
 
 All expectations are checked after each run. Every failure is reported together, and a call
 pattern that matched nothing shows WireMock's diff against the closest request.
@@ -636,7 +639,7 @@ Then:
 6. Read per-step timings from `/actuator/metrics/autodoc.step`. Expose `metrics` with
    `management.endpoints.web.exposure.include=health,metrics`.
 
-The simulation ignores `expect`.
+The simulation ignores `expect`, and skips Kafka scenarios.
 
 ## 2.11 Checklist: files the app gains
 
@@ -667,5 +670,7 @@ The simulation ignores `expect`.
 - **Proxies.** Calls within one class, and `private`, `final` or `static` methods, aren't recorded.
   `docs/load-time-weaving.md` proposes a fix.
 - **Parallel calls.** Steps that overlap in time are drawn inside a `par` block.
+- **Kafka without a broker.** Kafka scenarios call the listener directly, so the container's error
+  handler, retries and dead-letter topics don't run (`docs/kafka-scenarios.md`).
 - **400 bodies.** MockMvc doesn't render the servlet container's error page, so a request rejected
   before the controller shows an empty body.

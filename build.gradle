@@ -57,9 +57,11 @@ dependencies {
     testFixturesImplementation 'io.micrometer:micrometer-observation'
     testFixturesImplementation 'tools.jackson.core:jackson-databind'
     testFixturesCompileOnly 'jakarta.servlet:jakarta.servlet-api'
+    testFixturesCompileOnly 'org.springframework.kafka:spring-kafka'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'tools.jackson.core:jackson-databind'
+    testImplementation 'org.springframework.boot:spring-boot-starter-kafka'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

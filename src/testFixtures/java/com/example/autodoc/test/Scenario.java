@@ -14,24 +14,60 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * One scenario file: the request to send, the status the app must return, the WireMock stubs that stand
- * in for downstream systems, any configuration the app must run with ({@code properties}, e.g.
- * {@code {"id-provider.use-new": "true"}}), and optional expectations ({@code expect}, see
- * {@link Expectations}). The file name (without .json) is the scenario's name.
+ * One scenario file: what starts the flow, the WireMock stubs that stand in for downstream systems, any
+ * configuration the app must run with ({@code properties}, e.g. {@code {"id-provider.use-new": "true"}}), and
+ * optional expectations ({@code expect}, see {@link Expectations}). The file name (without .json) is the
+ * scenario's name.
+ *
+ * <p>An HTTP scenario has the request to send and the status the app must return ({@code method}, {@code path},
+ * {@code request}, {@code expectedStatus}). A Kafka scenario has the {@code messages} a listener receives in one
+ * delivery, each with {@code topic}, {@code value} and optional {@code key} and {@code headers}, and the simple
+ * name of the exception the listener must throw ({@code expectedException}), if any.
  */
 public record Scenario(String description, String method, String path, Map<String, String> properties,
-                       JsonNode request, int expectedStatus, List<JsonNode> stubs,
-                       JsonNode expect) {
+                       JsonNode request, Integer expectedStatus, List<JsonNode> messages, String expectedException,
+                       List<JsonNode> stubs, JsonNode expect) {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     public Scenario {
-        if (description == null || method == null || path == null || request == null || expectedStatus == 0) {
+        messages = messages == null ? List.of() : List.copyOf(messages);
+        boolean http = method != null || path != null || request != null || expectedStatus != null;
+        if (description == null) {
+            throw new IllegalArgumentException("Scenario needs a description");
+        }
+        if (!messages.isEmpty() && http) {
             throw new IllegalArgumentException(
-                    "Scenario needs description, method, path, request and expectedStatus");
+                    "Scenario has both messages and an HTTP request: use messages, or method, path, request and expectedStatus");
+        }
+        if (messages.isEmpty() && (method == null || path == null || request == null || expectedStatus == null)) {
+            throw new IllegalArgumentException(
+                    "Scenario needs method, path, request and expectedStatus, or messages for a Kafka listener");
+        }
+        if (expectedException != null && messages.isEmpty()) {
+            throw new IllegalArgumentException("expectedException is for Kafka scenarios; use expectedStatus");
+        }
+        for (JsonNode message : messages) {
+            if (!message.path("topic").isString() || !message.has("value")) {
+                throw new IllegalArgumentException("Each entry in messages needs a topic and a value");
+            }
         }
         stubs = stubs == null ? List.of() : List.copyOf(stubs);
         properties = properties == null ? Map.of() : Map.copyOf(properties);
+    }
+
+    /** Whether a Kafka listener receives the messages, rather than the app receiving an HTTP request. */
+    public boolean isKafka() {
+        return !messages.isEmpty();
+    }
+
+    /** The topic the messages arrive on. */
+    String topic() {
+        List<String> topics = messages.stream().map(m -> m.get("topic").asString()).distinct().toList();
+        if (topics.size() > 1) {
+            throw new IllegalArgumentException("All messages in one scenario arrive on one topic, not " + topics);
+        }
+        return topics.get(0);
     }
 
     public static Scenario load(Path dir, String name) throws IOException {

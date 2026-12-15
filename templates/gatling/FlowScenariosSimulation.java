@@ -78,6 +78,7 @@ public class FlowScenariosSimulation extends Simulation {
         try (Stream<Path> files = Files.list(SCENARIOS)) {
             return files.filter(p -> p.toString().endsWith(".json")).sorted()
                     .filter(p -> properties(read(p)).equals(PROPERTIES))
+                    .filter(p -> !read(p).has("messages"))     // Kafka scenarios have no HTTP request to load-test
                     .map(p -> {
                         JsonNode s = read(p);
                         return Map.<String, Object>of(

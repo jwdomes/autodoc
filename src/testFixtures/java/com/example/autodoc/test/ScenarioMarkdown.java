@@ -1,6 +1,7 @@
 package com.example.autodoc.test;
 
 import com.github.tomakehurst.wiremock.stubbing.ServeEvent;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -10,21 +11,27 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Renders a scenario page: expected behavior, request, diagram, downstream calls and response. The diagram is
- * embedded as a Mermaid block, or as an image file next to the page for tools that can't render Mermaid.
+ * Renders a scenario page: expected behavior, request or received messages, diagram, downstream calls, published
+ * messages and response. The diagram is embedded as a Mermaid block, or as an image file next to the page for tools
+ * that can't render Mermaid.
  */
 final class ScenarioMarkdown {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     /**
+     * @param status          the HTTP status, or 0 for a Kafka scenario
+     * @param failure         what a Kafka listener threw, or null
      * @param downstreamCalls WireMock serve events in arrival order
      * @param stubIds         ids of the scenario's stubs in registration order, so a match can be named stubs[i]
      * @param mermaid         the sequence diagram as Mermaid text
      * @param expected        the "Expected behavior" section, or "" for none
+     * @param responseBody    the HTTP response body, or null for a Kafka scenario
+     * @param published       Kafka messages the app sent, in order
      */
-    record Report(String name, Scenario scenario, int status, List<FlowRecorder.Step> roots, String mermaid,
-                  String expected, List<ServeEvent> downstreamCalls, List<UUID> stubIds, String responseBody) {
+    record Report(String name, Scenario scenario, int status, Throwable failure, List<FlowRecorder.Step> roots,
+                  String mermaid, String expected, List<ServeEvent> downstreamCalls, List<UUID> stubIds,
+                  String responseBody, List<PublishedMessage> published) {
     }
 
     private final Map<String, String> labels;
@@ -38,15 +45,30 @@ final class ScenarioMarkdown {
         List<FlowRecorder.Step> steps = r.roots().stream().flatMap(FlowRecorder.Step::flatten).toList();
 
         StringBuilder sb = new StringBuilder();
+        Scenario scenario = r.scenario();
         sb.append("# ").append(r.name()).append("\n\n")
-                .append(r.scenario().description()).append("\n\n")
-                .append("**Status:** %d (expected %d) · **Called:** %s\n\n".formatted(
-                        r.status(), r.scenario().expectedStatus(), called(r.roots(), steps)));
+                .append(scenario.description()).append("\n\n");
+        if (scenario.isKafka()) {
+            sb.append("**Outcome:** %s (expected %s) · **Called:** %s\n\n".formatted(
+                    outcome(r.failure() == null ? null : r.failure().getClass().getSimpleName()),
+                    outcome(scenario.expectedException()), called(r.roots(), steps)));
+        } else {
+            sb.append("**Status:** %d (expected %d) · **Called:** %s\n\n".formatted(
+                    r.status(), scenario.expectedStatus(), called(r.roots(), steps)));
+        }
 
         sb.append(r.expected());
 
-        sb.append("## Request\n\n");
-        details(sb, r.scenario().method() + " " + r.scenario().path(), pretty(r.scenario().request()));
+        if (scenario.isKafka()) {
+            sb.append("## Messages received\n\n");
+            for (JsonNode message : scenario.messages()) {
+                details(sb, summary(message.get("topic").asString(), message.has("key") ? message.get("key").asString() : null,
+                        headers(message.path("headers"))), prettyBody(text(message.get("value"))));
+            }
+        } else {
+            sb.append("## Request\n\n");
+            details(sb, scenario.method() + " " + scenario.path(), pretty(scenario.request()));
+        }
 
         sb.append("## Flow\n\n");
         if (image == null) {
@@ -75,10 +97,44 @@ final class ScenarioMarkdown {
             sb.append('\n');
         }
 
-        sb.append("## Response\n\n");
-        details(sb, "%d %s".formatted(r.status(), HttpStatus.valueOf(r.status()).getReasonPhrase()),
-                prettyBody(r.responseBody()));
+        if (!r.published().isEmpty()) {
+            sb.append("## Messages published\n\n");
+            for (PublishedMessage message : r.published()) {
+                details(sb, summary(message.topic(), message.key(), message.headers()), prettyBody(message.value()));
+            }
+        }
+
+        if (!scenario.isKafka()) {
+            sb.append("## Response\n\n");
+            details(sb, "%d %s".formatted(r.status(), HttpStatus.valueOf(r.status()).getReasonPhrase()),
+                    prettyBody(r.responseBody()));
+        }
         return sb.toString().stripTrailing() + "\n";
+    }
+
+    /** A Kafka listener's outcome: the exception it threw, or that it finished. */
+    static String outcome(String exception) {
+        return exception == null ? "handled" : "threw " + exception;
+    }
+
+    private static String summary(String topic, String key, Map<String, String> headers) {
+        StringBuilder summary = new StringBuilder(topic);
+        if (key != null) {
+            summary.append(" · key ").append(key);
+        }
+        headers.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .forEach(h -> summary.append(" · ").append(h.getKey()).append(": ").append(h.getValue()));
+        return summary.toString();
+    }
+
+    private static Map<String, String> headers(JsonNode headers) {
+        Map<String, String> text = new LinkedHashMap<>();
+        headers.properties().forEach(h -> text.put(h.getKey(), h.getValue().asString()));
+        return text;
+    }
+
+    private static String text(JsonNode value) {
+        return value.isString() ? value.asString() : value.toString();
     }
 
     /** Participants other than the one that received the request, in call order. */
@@ -89,7 +145,8 @@ final class ScenarioMarkdown {
         String receiver = roots.get(0).participant;
         String called = steps.stream()
                 .filter(s -> !s.participant.equals(receiver))
-                .map(s -> labels.getOrDefault(s.participant, s.participant))
+                .map(s -> labels.getOrDefault(s.participant,
+                        SequenceModelBuilder.KAFKA.equals(s.participant) ? "Kafka" : s.participant))
                 .distinct()
                 .collect(Collectors.joining(", "));
         return called.isEmpty() ? "none" : called;
