@@ -593,6 +593,8 @@ git add <app>/docs && git commit
 ./gradlew build -Pautodoc.docs.verify=true        # in CI: fails if anyone forgot to commit docs
 ```
 
+To have the pipeline commit the docs instead of devs, see `docs/keeping-docs-current.md`.
+
 To run one scenario, name it and the test class that runs its properties:
 
 ```bash
